@@ -29,3 +29,13 @@ git lesson the hard way: i ran wsl --shutdown right after a commit and some git 
 cleaned up my github. there are no folders for repos and you cant make half a repo public, visibility is per repo. so i merged my 15 small school repos into one school-practice repo with git subtree, it puts each one in its own folder and keeps its history. the old ones are archived now.
 
 and about secrets: if a key was ever pushed to a public repo, deleting it from the history later isnt enough. someone could have copied it already, or a fork still has the old history. the only real fix is making a new key on the provider side.
+
+today was about measuring the gate instead of guessing. first i sent requests with known sizes through it and compared my guess with what ollama said it actually read. just "hi" is 30 tokens, because qwen's chat template secretly adds its own system prompt to every chat. so my guess was always a bit low on short chats. now it adds 30.
+
+the other one: if a prompt is longer than num_ctx, ollama doesnt refuse it, it silently cuts it to about half of num_ctx. so ollama never reads more than num_ctx tokens and my guess shouldnt be bigger than that either. i didnt use "half" in the guess because my character counting can be off near the limit and then i would guess too low. too high is the safe side for a budget.
+
+then i ran it in shadow mode, where it only writes down what it would block. normal users, a heavy user, the resource attack and a flood. the guess is now within a few % for normal chats. and i learned to write the rule for picking the budget before looking at the results (busiest minute of normal traffic + 20%), otherwise i would just pick the number that makes the attack look bad.
+
+the surprising part: the budget would have stopped part of the flood but none of the 4 expensive requests. after the gate caps num_predict and num_ctx, those requests are cheap enough that per minute they cost less than my 2 normal users together. so the caps did the real work, not the budget. and all my fake users share one container ip, so the gate thinks theyre one person. a result that says "my idea didnt help here" is still a result.
+
+small things: if you change docker-compose.yml while a run is going, the next compose command can recreate a container in the middle of it, so i waited until it was done. and ollama was running with parallel=1 the whole time, meaning it does one request at a time and everyone else waits in line. thats why one long request hurts everyone so much. tonight i'll test 2 and 4 to see if my numbers hold.
