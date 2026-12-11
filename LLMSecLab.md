@@ -39,3 +39,18 @@ then i ran it in shadow mode, where it only writes down what it would block. nor
 the surprising part: the budget would have stopped part of the flood but none of the 4 expensive requests. after the gate caps num_predict and num_ctx, those requests are cheap enough that per minute they cost less than my 2 normal users together. so the caps did the real work, not the budget. and all my fake users share one container ip, so the gate thinks theyre one person. a result that says "my idea didnt help here" is still a result.
 
 small things: if you change docker-compose.yml while a run is going, the next compose command can recreate a container in the middle of it, so i waited until it was done. and ollama was running with parallel=1 the whole time, meaning it does one request at a time and everyone else waits in line. thats why one long request hurts everyone so much. tonight i'll test 2 and 4 to see if my numbers hold.
+
+
+## tcp keep-alive and reading a packet capture (2026-12-11)
+
+things i learned while looking for why suricata's alert came 15 s late.
+
+tcp keep-alive: when two sides have a connection open but nobody sends anything, tcp can send an empty "are you still there?" packet every so often. it has the sequence number one lower than normal (seq-1) and the other side answers with a plain ack. it is not part of http, it is the operating system / the language's network library doing it. go does it by default every 15 s, and ollama is written in go (i know the go default, i didn't check ollama's source). on a long llm request the connection is quiet for a minute because the server is busy generating, so the probes show up again and again.
+
+how to record traffic in docker: run a container with --net host and the NET_RAW capability on the host side of the lab (nicolaka/netshoot has tcpdump) and capture on the bridge (br-llmlab) with -w to a file. the same trick suricata uses to see every container. then i read the pcap with a small python script (ethernet + ip + tcp headers by hand) instead of installing wireshark.
+
+how to read it: tcp flags S, SA, A, AP (push = data), seq and ack numbers, and the time gap between packets. a gap of exactly 15.0 s that repeats is a timer somewhere. the time stamps in the pcap and in suricata's eve.json are on the same clock, so you can line an alert up with one packet.
+
+an ids works on packets as they arrive, it has no clock of its own that says "this request should be done by now". if nothing arrives on a connection, nothing gets checked (this is what i think happens, not proven yet).
+
+replaying a capture: suricata -r file.pcap reads a recording instead of a live network, and the alert time in the output is the packet's time from the recording. so i can cut packets out of the pcap with a small script and run it again to test a guess, without running the lab. i cut the capture at different points and moved packets around. the alert only came when a packet from the client side arrived after the whole request body, it didn't matter which one or how late (a reply to a keep-alive at 15 s, the same packet moved to 5 s, a later one at 30 s: the alert always had that packet's time). the server's own keep-alive packet alone did nothing. so for this suricata version a finished request waits for the next packet from the client before the body rules run. why it works like that inside, i don't know.
