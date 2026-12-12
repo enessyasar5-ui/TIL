@@ -16,35 +16,30 @@ today i built the attacker container and learned i cant use the official ollama 
 
 also docker compose profiles finally clicked. i dont want the attacker starting every time i bring the lab up. i put it under a profile called attack so it only runs when i ask with --profile attack. the traffic client already used the same trick. the dangerous parts stay off until i turn them on myself.
 
-yesterday the first real results of the lab came in. 4 long requests made a normal chat go from 3 seconds to about 2 minutes, and the rate limit let all 4 through because 4 requests is nothing for it. a flood of 349 cheap requests burned about the same amount of tokens as those 4. so on an llm server the cost is in the tokens, not in how many requests you send. a normal rate limit is counting the wrong thing.
+- on an llm server the cost is in the tokens, not the request count. 4 long requests made a normal chat go from 2.5 s to about 40 s, rate limit let all of them in.
 
-got some feedback on the project and it hurt a bit but it was right. this problem isnt new. owasp has it in their llm top 10 as llm10 unbounded consumption, and kong, azure and cloudflare already sell token based limits. so i cant say i found it. what i can say is i measured it in my own lab, and the gate after v1 is the part thats actually mine. i rewrote the start of the readme to say that.
+- this problem isnt new, owasp calls it unbounded consumption. i only measured it in my own lab.
 
-also from the feedback: one run is an anecdote not a result. i need at least 5 runs with different seeds and show how much the numbers move, not just one number. and "0 false alarms" doesnt mean much when i tuned the suricata rules on the same fake users i tested them on. and suricata alerts on the expensive requests about 15 seconds late and i dont know why yet. better to write "dont know" than a guess that sounds smart.
+- one run is an anecdote. run it at least 5 times.
 
-learned the term denial of wallet. if a site pays openai or someone per token, an attacker doesnt need to take it down, they just make the bill huge. stuff like "summarize this link", rag or agents makes it worse because one small request from the user turns into a big one behind the scenes. and testing this on a real site that isnt mine is just a dos attack, so only on my own lab.
+- run experiments plugged in. on battery my laptop was about 2x slower and i got "2 minutes" instead of 40 s.
 
-git lesson the hard way: i ran wsl --shutdown right after a commit and some git objects were left empty, the repo was broken. fixed it by fetching from github again. now i run sync before shutting wsl down.
+- denial of wallet: if you pay per token, the attacker doesnt take your site down, they just make the bill huge.
 
-cleaned up my github. there are no folders for repos and you cant make half a repo public, visibility is per repo. so i merged my 15 small school repos into one school-practice repo with git subtree, it puts each one in its own folder and keeps its history. the old ones are archived now.
+- run sync before wsl --shutdown. i lost git objects once.
 
-and about secrets: if a key was ever pushed to a public repo, deleting it from the history later isnt enough. someone could have copied it already, or a fork still has the old history. the only real fix is making a new key on the provider side.
+- a key that was ever pushed to a public repo is leaked. deleting history isnt enough, make a new one.
 
-today was about measuring the gate instead of guessing. first i sent requests with known sizes through it and compared my guess with what ollama said it actually read. just "hi" is 30 tokens, because qwen's chat template secretly adds its own system prompt to every chat. so my guess was always a bit low on short chats. now it adds 30.
+- "hi" is 30 tokens on qwen, the chat template adds a hidden system prompt.
 
-the other one: if a prompt is longer than num_ctx, ollama doesnt refuse it, it silently cuts it to about half of num_ctx. so ollama never reads more than num_ctx tokens and my guess shouldnt be bigger than that either. i didnt use "half" in the guess because my character counting can be off near the limit and then i would guess too low. too high is the safe side for a budget.
+- if the prompt is longer than num_ctx ollama doesnt refuse, it silently cuts it.
 
-then i ran it in shadow mode, where it only writes down what it would block. normal users, a heavy user, the resource attack and a flood. the guess is now within a few % for normal chats. and i learned to write the rule for picking the budget before looking at the results (busiest minute of normal traffic + 20%), otherwise i would just pick the number that makes the attack look bad.
+- pick the limit rule before looking at the results, otherwise you pick the number that looks good.
 
-the surprising part: the budget would have stopped part of the flood but none of the 4 expensive requests. after the gate caps num_predict and num_ctx, those requests are cheap enough that per minute they cost less than my 2 normal users together. so the caps did the real work, not the budget. and all my fake users share one container ip, so the gate thinks theyre one person. a result that says "my idea didnt help here" is still a result.
+- my token budget didnt stop the expensive requests. the caps on num_predict and num_ctx did most of the work.
 
-small things: if you change docker-compose.yml while a run is going, the next compose command can recreate a container in the middle of it, so i waited until it was done. and ollama was running with parallel=1 the whole time, meaning it does one request at a time and everyone else waits in line. thats why one long request hurts everyone so much. tonight i'll test 2 and 4 to see if my numbers hold.
+- ollama with parallel=1 does one request at a time, others wait in line.
 
+- tcp keep-alive: empty "are you there" packet on a quiet connection. go sends it every 15 s by default.
 
-## tcp keep-alive (2026-12-11)
-
-when a connection is open but nobody sends anything, tcp can send an empty "are you still there?" packet every so often and the other side answers with an ack. http has nothing to do with it, the operating system or the language does it. go does it every 15 s by default and ollama is written in go.
-
-i found it by recording the lab network with tcpdump and reading the packets. a gap of exactly 15 s that keeps repeating means there is a timer somewhere.
-
-suricata -r file.pcap plays a recording instead of live traffic, so i could cut packets out and test my guess without running the lab.
+- suricata -r file.pcap replays a recording, you can test a guess without running the lab.
